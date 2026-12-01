@@ -1,0 +1,15 @@
+# AIO Bug Scanner (Android)
+
+Versi Android dari `all_in_one_scanner.py` v2.9 — 5 metode: **CF-SSH · SNI-SSH · WS · WS-ENH · WS-SSL**.
+
+- Tanpa library eksternal (Java murni), APK kecil.
+- Tab **SCAN** (target, metode, progres), **HASIL** (grup domain per metode, salin/simpan TXT/CSV/bagikan), **SETTING** (bridge, CF host, SNI, port, timeout, retry, threads, banner, user-agent). Setting & daftar target tersimpan sampai diganti.
+
+## Build & release otomatis
+1. Push semua isi folder ini ke repo GitHub (branch `main`).
+2. Tab **Actions** → workflow *Build & Release APK* jalan sendiri.
+3. APK muncul di tab **Releases** (`v1.0.<nomor run>`), juga di Artifacts.
+
+Kalau release gagal dengan error izin: Settings → Actions → General → Workflow permissions → *Read and write permissions*.
+
+`app/release.jks` dipakai untuk tanda tangan (password `aioscanner`) supaya update APK bisa menimpa versi lama.
