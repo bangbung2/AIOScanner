@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.85"
+        android:scaleY="0.85">
+        <!-- gelombang radar -->
+        <path
+            android:pathData="M62,21 A30,30 0 0,1 75.2,36.7"
+            android:strokeColor="#8022D3EE"
+            android:strokeWidth="3"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M65,15.8 A36,36 0 0,1 80.8,34.7"
+            android:strokeColor="#4022D3EE"
+            android:strokeWidth="3"
+            android:strokeLineCap="round" />
+        <!-- gagang kaca pembesar -->
+        <path
+            android:pathData="M62,62 L80,80"
+            android:strokeColor="#22D3EE"
+            android:strokeWidth="7"
+            android:strokeLineCap="round" />
+        <!-- lensa -->
+        <path
+            android:fillColor="#1A2A44"
+            android:pathData="M27,47 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0 z"
+            android:strokeColor="#22D3EE"
+            android:strokeWidth="5" />
+        <!-- kutu (bug) -->
+        <path
+            android:fillColor="#22C55E"
+            android:pathData="M42,49 a5,7 0 1,0 10,0 a5,7 0 1,0 -10,0 z" />
+        <path
+            android:fillColor="#22C55E"
+            android:pathData="M44,40.5 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0 z" />
+        <path
+            android:pathData="M42.5,46 L37,43 M42,49 L36.5,49 M42.5,52 L37.5,55 M51.5,46 L57,43 M52,49 L57.5,49 M51.5,52 L56.5,55 M45.5,38 L43.5,34.5 M48.5,38 L50.5,34.5"
+            android:strokeColor="#22C55E"
+            android:strokeWidth="1.8"
+            android:strokeLineCap="round" />
+    </group>
+</vector>
