@@ -1,0 +1,28 @@
+package com.allinone.scanner;
+
+/** Hasil satu probe (satu target x satu metode). */
+final class Result {
+    final String target;
+    final String method;
+    int port;
+    String verdict = "UNKNOWN";
+    double rttMs;
+    String fpMd5 = "";
+    String fpSha256 = "";
+    String sshBanner = "";
+    String httpStatus = "";
+    String tlsVersion = "";
+    String info = "";
+    String err;
+    int attempts;
+
+    Result(String target, String method, int port) {
+        this.target = target;
+        this.method = method;
+        this.port = port;
+    }
+
+    boolean active() {
+        return verdict.startsWith("ACTIVE");
+    }
+}
