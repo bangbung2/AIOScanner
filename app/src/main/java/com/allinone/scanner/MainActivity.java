@@ -1463,7 +1463,7 @@ public class MainActivity extends Activity {
         sb.append("# domain=").append(cfg.s("dns_domain")).append("  port=").append(cfg.s("dns_port"))
                 .append("  qtype=").append(selectedQtypes().size()).append('\n');
         sb.append("RECORD ").append(act.size()).append(" / ").append(byTarget.size()).append(" resolver")
-                .append("  \u00B7  JAWAB-KOSONG ").append(kosongList.size()).append('\n\n');
+                .append("  \u00B7  JAWAB-KOSONG ").append(kosongList.size()).append("\n\n");
         sb.append("\u2500\u2500 RECORD (").append(act.size()).append(") \u2500\u2500\n");
         for (String[] a : act) {
             sb.append(a[0]).append("  ").append(a[1]).append("ms  [").append(a[2]).append("]\n");
