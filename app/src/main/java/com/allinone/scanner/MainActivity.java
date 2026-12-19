@@ -112,6 +112,8 @@ public class MainActivity extends Activity {
     private boolean dnsScanning, dnsLogPosted;
     private final ArrayDeque<CharSequence> dnsLogLines = new ArrayDeque<>();
     private String lastDnsSummary = "", lastDnsActive = "";
+    private Button btnQtypes;
+    private boolean[] qChecked;
     private EditText openDest;
 
     // ================================================================== lifecycle
@@ -136,6 +138,8 @@ public class MainActivity extends Activity {
         refreshCfgInfo();
         refreshCount();
         etDns.setText(statePrefs.getString("dns_targets", ""));
+        initQtypes();
+        refreshQtypesUi();
         refreshDnsCount();
         refreshDnsResult();
         refreshResult();
@@ -687,6 +691,7 @@ public class MainActivity extends Activity {
         ed.putString("targets", etTargets.getText().toString());
         ed.putString("dns_targets", etDns.getText().toString());
         for (int i = 0; i < cbMethods.length; i++) ed.putBoolean("m_" + Probes.ALL[i], cbMethods[i].isChecked());
+        if (qChecked != null) saveQtypes();
         ed.apply();
     }
 
@@ -973,6 +978,37 @@ public class MainActivity extends Activity {
         p1.topMargin = dp(8);
         s.addView(r1, p1);
 
+        s.addView(section("QTYPE RECORD \u2013 jenis query DNS", ORANGE));
+        btnQtypes = btn("\uD83D\uDCCB  QTYPE: ...", CARD, ACC, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openQtypes();
+            }
+        });
+        btnQtypes.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        s.addView(btnQtypes, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        LinearLayout qr = row();
+        qr.addView(btn("\u2713 Centang Semua (sekali klik)", CARD, LIME, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setAllQtypes(true);
+            }
+        }), lpw(6));
+        qr.addView(btn("\u2715 Kosongkan", CARD, RED, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setAllQtypes(false);
+            }
+        }), lpw(0));
+        LinearLayout.LayoutParams pq = new LinearLayout.LayoutParams(MATCH, WRAP);
+        pq.topMargin = dp(8);
+        s.addView(qr, pq);
+        TextView qnote = tv("Probe = resolver \u00D7 qtype yang dicentang. Default: TXT (cek SlowDNS).",
+                11, MUTED, false);
+        qnote.setPadding(0, dp(6), 0, dp(2));
+        s.addView(qnote);
+
         tvDnsCount = tv("", 12, GOLD, false);
         tvDnsCount.setPadding(0, dp(10), 0, dp(10));
         s.addView(tvDnsCount);
@@ -1052,8 +1088,110 @@ public class MainActivity extends Activity {
     private void refreshDnsCount() {
         if (tvDnsCount == null || etDns == null) return;
         int n = parseTargets(etDns.getText().toString()).size();
-        tvDnsCount.setText(n + " resolver" + (n == 1 ? " (cek tunggal)" : " (bulk)")
+        int q = selectedQtypes().size();
+        tvDnsCount.setText(n + " resolver \u00D7 " + q + " qtype = " + (n * q) + " probe"
                 + "  \u00B7  domain tes: " + Cfg.load(cfgPrefs).s("dns_domain"));
+    }
+
+    // ------------------------------------------------------------------ qtype
+    private void initQtypes() {
+        qChecked = new boolean[Qtypes.LABELS.length];
+        String saved = statePrefs.getString("dns_qtypes", "TXT");
+        List<String> sel = new ArrayList<>();
+        for (String s : saved.split(",")) {
+            s = s.trim();
+            if (!s.isEmpty()) sel.add(s);
+        }
+        if (sel.isEmpty()) sel.add("TXT");
+        for (int i = 0; i < Qtypes.LABELS.length; i++) {
+            qChecked[i] = sel.contains(Qtypes.LABELS[i]);
+        }
+    }
+
+    private List<String> selectedQtypes() {
+        List<String> out = new ArrayList<>();
+        if (qChecked == null) return out;
+        for (int i = 0; i < Qtypes.LABELS.length; i++) {
+            if (qChecked[i]) out.add(Qtypes.LABELS[i]);
+        }
+        return out;
+    }
+
+    private void saveQtypes() {
+        StringBuilder sb = new StringBuilder();
+        for (String q : selectedQtypes()) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(q);
+        }
+        statePrefs.edit().putString("dns_qtypes", sb.toString()).apply();
+    }
+
+    private void refreshQtypesUi() {
+        if (btnQtypes == null) return;
+        List<String> sel = selectedQtypes();
+        String s;
+        if (sel.isEmpty()) {
+            s = "\uD83D\uDCCB  QTYPE: belum ada \u2013 tekan Centang Semua";
+        } else {
+            StringBuilder b = new StringBuilder("\uD83D\uDCCB  QTYPE: ")
+                    .append(sel.size()).append(" dipilih  \u00B7  ");
+            for (int i = 0; i < Math.min(sel.size(), 8); i++) {
+                if (i > 0) b.append(' ');
+                b.append(sel.get(i));
+            }
+            if (sel.size() > 8) b.append(" ...");
+            s = b.toString();
+        }
+        btnQtypes.setText(s);
+    }
+
+    private void setAllQtypes(boolean on) {
+        if (qChecked == null) initQtypes();
+        for (int i = 0; i < qChecked.length; i++) qChecked[i] = on;
+        saveQtypes();
+        refreshQtypesUi();
+        refreshDnsCount();
+        toast(on ? Qtypes.LABELS.length + " qtype dicentang" : "Semua qtype dikosongkan");
+    }
+
+    private void openQtypes() {
+        if (qChecked == null) initQtypes();
+        final boolean[] cur = qChecked.clone();
+        new AlertDialog.Builder(this)
+                .setTitle("Pilih QTYPE (jenis record DNS)")
+                .setMultiChoiceItems(Qtypes.LABELS, cur, new DialogInterface.OnMultiChoiceClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which, boolean isChecked) {
+                        cur[which] = isChecked;
+                    }
+                })
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        qChecked = cur;
+                        saveQtypes();
+                        refreshQtypesUi();
+                        refreshDnsCount();
+                    }
+                })
+                .setNeutralButton("Semua", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        for (int i = 0; i < cur.length; i++) cur[i] = true;
+                        qChecked = cur;
+                        saveQtypes();
+                        refreshQtypesUi();
+                        refreshDnsCount();
+                        toast(Qtypes.LABELS.length + " qtype dicentang");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private static String qLabel(String method) {
+        if (method != null && method.startsWith("slowdns_")) return method.substring(8);
+        return method == null ? "" : method;
     }
 
     private void refreshDnsResult() {
@@ -1151,6 +1289,11 @@ public class MainActivity extends Activity {
             toast("Isi resolver dulu atau tekan Deteksi DNS Provider");
             return;
         }
+        List<String> qsel = selectedQtypes();
+        if (qsel.isEmpty()) {
+            toast("Pilih minimal 1 qtype \u2013 tekan Centang Semua");
+            return;
+        }
         if (!saveSettings(false)) {
             toast("Ada setting yang tidak valid");
             selectTab(TAB_SET);
@@ -1166,12 +1309,13 @@ public class MainActivity extends Activity {
         updateKeepOn();
         dnsLogLines.clear();
         tvDnsLog.setText("");
-        pbDns.setMax(targets.size());
+        int totalProbes = targets.size() * qsel.size();
+        pbDns.setMax(totalProbes);
         pbDns.setProgress(0);
-        tvDnsStatus.setText("0/" + targets.size() + "  \u00B7  AKTIF 0");
+        tvDnsStatus.setText("0/" + totalProbes + "  \u00B7  AKTIF 0");
 
         List<String> methods = new ArrayList<>();
-        methods.add("slowdns");
+        for (String q : qsel) methods.add("slowdns_" + q);
         dnsRunner.start(targets, methods, cfg, new ScanRunner.Listener() {
             @Override
             public void onActive(Result r) {
@@ -1203,6 +1347,7 @@ public class MainActivity extends Activity {
     private void appendDnsLog(Result r) {
         SpannableStringBuilder line = new SpannableStringBuilder();
         addSp(line, "AKTIF ", LIME, true);
+        addSp(line, String.format(Locale.US, "%-8s ", qLabel(r.method)), VIOLET, true);
         addSp(line, String.format(Locale.US, "%-16s", r.target), TXT, false);
         addSp(line, Math.round(r.rttMs) + "ms", GOLD, false);
         if (!r.info.isEmpty()) addSp(line, "  " + r.info, MUTED, false);
@@ -1236,47 +1381,75 @@ public class MainActivity extends Activity {
         if (!cancelled) pbDns.setProgress(pbDns.getMax());
         SpannableStringBuilder st = new SpannableStringBuilder();
         addSp(st, cancelled ? "Dihentikan" : "Selesai", cancelled ? ORANGE : LIME, true);
-        addSp(st, "  \u00B7  " + results.size() + " resolver  \u00B7  "
+        addSp(st, "  \u00B7  " + results.size() + " probe  \u00B7  "
                 + String.format(Locale.US, "%.1f", el) + "s", MUTED, false);
         addSp(st, "  \u00B7  AKTIF " + act, LIME, true);
         addSp(st, "  \u00B7  GAGAL " + (results.size() - act), RED, true);
         tvDnsStatus.setText(st);
-        if (!cancelled) toast(act + " resolver support SlowDNS dari " + results.size());
+        if (!cancelled) toast(act + " resolver menjawab qtype terpilih");
     }
 
-    /** {ringkasan, daftar IP aktif, jumlah aktif} */
+    /** {ringkasan, daftar IP aktif, jumlah resolver aktif}. Dikelompokkan per resolver. */
     private String[] buildDnsSummary(List<Result> rs, Cfg cfg) {
-        List<Result> act = new ArrayList<>();
-        TreeMap<String, Integer> fails = new TreeMap<>();
+        TreeMap<String, List<Result>> byTarget = new TreeMap<>();
         for (Result r : rs) {
-            if (r.active()) {
-                act.add(r);
+            List<Result> l = byTarget.get(r.target);
+            if (l == null) {
+                l = new ArrayList<>();
+                byTarget.put(r.target, l);
+            }
+            l.add(r);
+        }
+        List<String[]> act = new ArrayList<>();
+        TreeMap<String, Integer> fails = new TreeMap<>();
+        StringBuilder ips = new StringBuilder();
+        for (Map.Entry<String, List<Result>> e : byTarget.entrySet()) {
+            List<String> ok = new ArrayList<>();
+            double best = 0;
+            String failKey = null;
+            for (Result r : e.getValue()) {
+                if (r.active()) {
+                    String q = qLabel(r.method);
+                    if (!ok.contains(q)) ok.add(q);
+                    if (best == 0 || r.rttMs < best) best = r.rttMs;
+                } else if (failKey == null) {
+                    failKey = r.verdict.equals("DEAD") && r.err != null ? r.err : r.verdict;
+                }
+            }
+            if (!ok.isEmpty()) {
+                Collections.sort(ok);
+                StringBuilder tj = new StringBuilder();
+                for (String t : ok) {
+                    if (tj.length() > 0) tj.append(", ");
+                    tj.append(t);
+                }
+                act.add(new String[]{e.getKey(), String.valueOf(Math.round(best)), tj.toString()});
+                ips.append(e.getKey()).append('\n');
             } else {
-                String k = r.verdict.equals("DEAD") && r.err != null ? r.err : r.verdict;
+                String k = failKey == null ? "GAGAL" : failKey;
                 Integer n = fails.get(k);
                 fails.put(k, n == null ? 1 : n + 1);
             }
         }
-        Collections.sort(act, new Comparator<Result>() {
+        Collections.sort(act, new Comparator<String[]>() {
             @Override
-            public int compare(Result a, Result b) {
-                return Double.compare(a.rttMs, b.rttMs);
+            public int compare(String[] a, String[] b) {
+                return Double.compare(Double.parseDouble(a[1]), Double.parseDouble(b[1]));
             }
         });
         StringBuilder sb = new StringBuilder();
-        StringBuilder ips = new StringBuilder();
-        sb.append("# SLOWDNS CHECK - ")
+        sb.append("# SLOWDNS / QTYPE CHECK - ")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
-        sb.append("# domain=").append(cfg.s("dns_domain")).append("  port=").append(cfg.s("dns_port")).append('\n');
-        sb.append("AKTIF ").append(act.size()).append(" / ").append(rs.size()).append(" resolver\n\n");
+        sb.append("# domain=").append(cfg.s("dns_domain")).append("  port=").append(cfg.s("dns_port"))
+                .append("  qtype=").append(selectedQtypes().size()).append('\n');
+        sb.append("AKTIF ").append(act.size()).append(" / ").append(byTarget.size()).append(" resolver\n\n");
         sb.append("\u2500\u2500 AKTIF (").append(act.size()).append(") \u2500\u2500\n");
-        for (Result r : act) {
-            sb.append(r.target).append("  ").append(Math.round(r.rttMs)).append("ms\n");
-            ips.append(r.target).append('\n');
+        for (String[] a : act) {
+            sb.append(a[0]).append("  ").append(a[1]).append("ms  [").append(a[2]).append("]\n");
         }
-        sb.append("\n\u2500\u2500 GAGAL (").append(rs.size() - act.size()).append(") \u2500\u2500\n");
-        for (Map.Entry<String, Integer> e : fails.entrySet()) {
-            sb.append(e.getKey()).append(": ").append(e.getValue()).append('\n');
+        sb.append("\n\u2500\u2500 GAGAL (").append(byTarget.size() - act.size()).append(") \u2500\u2500\n");
+        for (Map.Entry<String, Integer> en : fails.entrySet()) {
+            sb.append(en.getKey()).append(": ").append(en.getValue()).append('\n');
         }
         return new String[]{sb.toString(), ips.toString(), String.valueOf(act.size())};
     }

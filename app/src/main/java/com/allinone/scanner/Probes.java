@@ -57,6 +57,9 @@ final class Probes {
     // ------------------------------------------------------------------ entry
     static Result run(String method, String target, Cfg c) {
         try {
+            if (method != null && method.startsWith("slowdns")) {
+                return slowDns(target, c, method);
+            }
             switch (method) {
                 case "cf_ssh":
                     return cfSsh(target, c);
@@ -68,8 +71,6 @@ final class Probes {
                     return wsEnh(target, c);
                 case "ws_ssl":
                     return wsSsl(target, c);
-                case "slowdns":
-                    return slowDns(target, c);
                 default:
                     break;
             }
@@ -333,7 +334,7 @@ final class Probes {
 
     // ------------------------------------------------------------------ SlowDNS (DNSTT) checker
     private static final class DnsInfo {
-        int rcode = -1, an, txt;
+        int rcode = -1, an, matched;
         String first = "";
     }
 
@@ -350,8 +351,8 @@ final class Probes {
         }
     }
 
-    /** Query DNS tipe TXT (RD=1) + EDNS0 (UDP 1232), sama seperti dig. */
-    private static byte[] dnsQuery(String domain, int id) {
+    /** Query DNS dengan qtype tertentu (RD=1) + EDNS0 (UDP 1232), sama seperti dig. */
+    private static byte[] dnsQuery(String domain, int id, int qtype) {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         o.write(id >> 8);
         o.write(id & 0xff);
@@ -373,8 +374,8 @@ final class Probes {
             o.write(b, 0, l);
         }
         o.write(0);
-        o.write(0);
-        o.write(16);
+        o.write(qtype >> 8);
+        o.write(qtype & 0xff);
         o.write(0);
         o.write(1);
         o.write(0);
@@ -391,7 +392,46 @@ final class Probes {
         return o.toByteArray();
     }
 
-    private static DnsInfo parseDns(byte[] b, int len, int id) {
+    /** Potongan RDATA yang ringkas untuk log: IP untuk A/AAAA, teks TXT, sisanya printable. */
+    private static String preview(byte[] b, int p, int rdlen, int len, int type) {
+        int end = Math.min(p + rdlen, len);
+        if (type == 1 && end - p == 4) {
+            try {
+                return InetAddress.getByAddress(Arrays.copyOfRange(b, p, end)).getHostAddress();
+            } catch (Exception ignore) {
+            }
+        }
+        if (type == 28 && end - p == 16) {
+            try {
+                return InetAddress.getByAddress(Arrays.copyOfRange(b, p, end)).getHostAddress();
+            } catch (Exception ignore) {
+            }
+        }
+        if (type == 16) {
+            StringBuilder sb = new StringBuilder();
+            int q = p;
+            while (q < end) {
+                int l = b[q] & 0xff;
+                q++;
+                int e = Math.min(q + l, end);
+                sb.append(new String(b, q, e - q, ISO));
+                q = e;
+            }
+            String s = sb.toString().trim();
+            return s.isEmpty() ? "TXT" : s;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int q = p; q < end; q++) {
+            int ch = b[q] & 0xff;
+            if (ch >= 32 && ch < 127) sb.append((char) ch);
+            else if (sb.length() > 0 && sb.charAt(sb.length() - 1) != ' ') sb.append(' ');
+            if (sb.length() >= 36) break;
+        }
+        String s = sb.toString().trim();
+        return s.isEmpty() ? (rdlen + "B") : s;
+    }
+
+    private static DnsInfo parseDns(byte[] b, int len, int id, int wantType) {
         if (len < 12) return null;
         if (u16(b, 0) != id) return null;
         int flags = u16(b, 2);
@@ -407,23 +447,12 @@ final class Probes {
                 p = skipName(b, p);
                 int type = u16(b, p);
                 int rdlen = u16(b, p + 8);
-                p += 10;
-                if (type == 16) {
-                    d.txt++;
-                    if (d.first.isEmpty()) {
-                        StringBuilder sb = new StringBuilder();
-                        int q = p, end = Math.min(p + rdlen, len);
-                        while (q < end) {
-                            int l = b[q] & 0xff;
-                            q++;
-                            int e = Math.min(q + l, end);
-                            sb.append(new String(b, q, e - q, ISO));
-                            q = e;
-                        }
-                        d.first = sb.toString();
-                    }
+                int rdata = p + 10;
+                if (wantType == 255 || type == wantType) {
+                    d.matched++;
+                    if (d.first.isEmpty()) d.first = preview(b, rdata, rdlen, len, type);
                 }
-                p += rdlen;
+                p = rdata + rdlen;
             }
         } catch (RuntimeException ignore) {
             // paket terpotong: pakai bagian yang sempat terbaca
@@ -431,8 +460,11 @@ final class Probes {
         return d;
     }
 
-    private static Result slowDns(String resolver, Cfg c) {
-        Result res = new Result(resolver, "slowdns", c.i("dns_port"));
+    private static Result slowDns(String resolver, Cfg c, String method) {
+        String qlabel = method != null && method.startsWith("slowdns_")
+                ? method.substring("slowdns_".length()) : "TXT";
+        int qtype = Qtypes.code(qlabel);
+        Result res = new Result(resolver, method, c.i("dns_port"));
         int to = (int) Math.max(500, c.d("dns_timeout") * 1000);
         int retry = Math.max(1, c.i("retry"));
         long delay = c.delayMs();
@@ -445,7 +477,7 @@ final class Probes {
             try {
                 InetAddress addr = InetAddress.getByName(resolver);
                 int id = RND.nextInt(65536);
-                byte[] q = dnsQuery(domain, id);
+                byte[] q = dnsQuery(domain, id, qtype);
                 ds = new DatagramSocket();
                 ds.send(new DatagramPacket(q, q.length, addr, res.port));
                 byte[] buf = new byte[4096];
@@ -457,14 +489,16 @@ final class Probes {
                     ds.setSoTimeout((int) left);
                     DatagramPacket in = new DatagramPacket(buf, buf.length);
                     ds.receive(in);
-                    info = parseDns(buf, in.getLength(), id);
+                    info = parseDns(buf, in.getLength(), id, qtype);
                 }
                 res.rttMs = ms(t0);
-                if (info.rcode == 0 && info.txt > 0) {
+                if (info.rcode == 0 && info.matched > 0) {
                     res.verdict = "ACTIVE";
-                    res.info = info.first.length() > 80 ? info.first.substring(0, 80) : info.first;
+                    res.info = qlabel + " " + info.matched + " record"
+                            + (info.first.isEmpty() ? "" : ": " + info.first);
+                    if (res.info.length() > 80) res.info = res.info.substring(0, 80);
                 } else if (info.rcode == 0) {
-                    res.verdict = "NO_TXT";
+                    res.verdict = "NO_ANSWER";
                 } else if (info.rcode == 5) {
                     res.verdict = "REFUSED";
                 } else if (info.rcode == 2) {
