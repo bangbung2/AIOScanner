@@ -1480,6 +1480,8 @@ public class MainActivity extends Activity {
 
         sb.append("\n\u2500\u2500 QTYPE MATRIX (semua qtype terpilih) \u2500\u2500\n");
         sb.append("# qtype,record,jawab-kosong,blokir\n");
+        int sup = 0, data = 0;
+        StringBuilder noList = new StringBuilder();
         for (String q : selectedQtypes()) {
             int rec = 0, empty = 0, blk = 0;
             for (Result r : rs) {
@@ -1489,7 +1491,18 @@ public class MainActivity extends Activity {
                 else blk++;
             }
             sb.append(q).append(',').append(rec).append(',').append(empty).append(',').append(blk).append('\n');
+            if (rec + empty > 0) {
+                sup++;
+                if (rec > 0) data++;
+            } else {
+                if (noList.length() > 0) noList.append(", ");
+                noList.append(q);
+            }
         }
+        sb.append("\n\u2500\u2500 RINGKASAN QTYPE \u2500\u2500\n");
+        sb.append("SUPPORT (NOERROR) ").append(sup).append(" qtype  \u00B7  ada data ").append(data).append(" qtype\n");
+        sb.append("TIDAK SUPPORT (").append(selectedQtypes().size() - sup).append("): ")
+                .append(noList.length() == 0 ? "-" : noList.toString()).append('\n');
         return new String[]{sb.toString(), ips.toString(), String.valueOf(act.size())};
     }
 
@@ -1528,6 +1541,10 @@ public class MainActivity extends Activity {
                 addSp(sb, line + "\n", RED, false);
             } else if (mode == 4 && !t.isEmpty()) {
                 addSp(sb, line + "\n", MUTED, false);
+            } else if (t.startsWith("SUPPORT (NOERROR)")) {
+                addSp(sb, line + "\n", LIME, true);
+            } else if (t.startsWith("TIDAK SUPPORT")) {
+                addSp(sb, line + "\n", RED, true);
             } else {
                 addSp(sb, line + "\n", TXT, false);
             }

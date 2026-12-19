@@ -507,6 +507,10 @@ final class Probes {
                     // Ini BUKAN gagal: qtype tetap terhitung dicek.
                     res.verdict = "EMPTY";
                     res.info = qlabel + " jawab, 0 record";
+                } else if (info.rcode == 1) {
+                    res.verdict = "FORMERR";
+                } else if (info.rcode == 4) {
+                    res.verdict = "NOTIMP";
                 } else if (info.rcode == 5) {
                     res.verdict = "REFUSED";
                 } else if (info.rcode == 2) {
