@@ -16,6 +16,14 @@ final class Result {
     String err;
     int attempts;
 
+    // Detail paket DNS (diisi oleh Probes.slowDns; metode lain kosong/default).
+    int dnsRcode = -1;
+    int dnsAnswerRrs;
+    int dnsMatched;
+    int dnsBytes;
+    String dnsFlags = "";
+    String dnsFirst = "";
+
     Result(String target, String method, int port) {
         this.target = target;
         this.method = method;

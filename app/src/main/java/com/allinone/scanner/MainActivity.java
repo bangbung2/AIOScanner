@@ -111,8 +111,9 @@ public class MainActivity extends Activity {
     private ProgressBar pbDns;
     private boolean dnsScanning, dnsLogPosted;
     private final ArrayDeque<CharSequence> dnsLogLines = new ArrayDeque<>();
+    private final List<Result> lastDnsResults = new ArrayList<>();
     private String lastDnsSummary = "", lastDnsActive = "";
-    private Button btnQtypes;
+    private Button btnQtypes, btnDnsInfo;
     private boolean[] qChecked;
     private EditText openDest;
 
@@ -816,7 +817,12 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void onProgress(int done, int total, int active, double el) {
+            public void onAnswer(Result r) {
+                // Scanner SSH/Web tidak memakai jawaban-kosong DNS.
+            }
+
+            @Override
+            public void onProgress(int done, int total, int active, int answered, double el) {
                 updateProgress(done, total, active, el);
             }
 
@@ -1040,7 +1046,17 @@ public class MainActivity extends Activity {
         tvDnsLog.setTypeface(Typeface.MONOSPACE);
         s.addView(tvDnsLog);
 
-        s.addView(section("HASIL SLOWDNS (hijau = support, merah = gagal)", LIME));
+        s.addView(section("HASIL SLOWDNS (hijau = data, biru = jawab kosong, merah = gagal)", LIME));
+        btnDnsInfo = btn("ℹ  Info jawaban — DATA / KOSONG, tekan untuk detail", CARD, ACC, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openDnsAnswers();
+            }
+        });
+        LinearLayout.LayoutParams pinfo = new LinearLayout.LayoutParams(MATCH, WRAP);
+        pinfo.bottomMargin = dp(8);
+        s.addView(btnDnsInfo, pinfo);
+
         LinearLayout r2 = row();
         r2.addView(btn("Salin IP aktif", CARD, LIME, new View.OnClickListener() {
             @Override
@@ -1194,6 +1210,103 @@ public class MainActivity extends Activity {
         return method == null ? "" : method;
     }
 
+    private static String rcodeName(int code) {
+        switch (code) {
+            case 0:
+                return "NOERROR";
+            case 1:
+                return "FORMERR";
+            case 2:
+                return "SERVFAIL";
+            case 3:
+                return "NXDOMAIN";
+            case 4:
+                return "NOTIMP";
+            case 5:
+                return "REFUSED";
+            case 6:
+                return "YXDOMAIN";
+            default:
+                return "RCODE_" + code;
+        }
+    }
+
+    /** Daftar semua probe yang menjawab NOERROR; ketuk satu baris untuk detail paket DNS. */
+    private void openDnsAnswers() {
+        final List<Result> answers = new ArrayList<>();
+        int data = 0;
+        for (Result r : lastDnsResults) {
+            if (r.answered()) {
+                answers.add(r);
+                if (r.active()) data++;
+            }
+        }
+        if (answers.isEmpty()) {
+            toast("Belum ada jawaban NOERROR. Jalankan cek dulu.");
+            return;
+        }
+        Collections.sort(answers, new Comparator<Result>() {
+            @Override
+            public int compare(Result a, Result b) {
+                int c = a.target.compareTo(b.target);
+                if (c != 0) return c;
+                return qLabel(a.method).compareTo(qLabel(b.method));
+            }
+        });
+        final CharSequence[] items = new CharSequence[answers.size()];
+        for (int i = 0; i < answers.size(); i++) {
+            Result r = answers.get(i);
+            items[i] = String.format(Locale.US, "%-8s %-15s %4dms %s",
+                    qLabel(r.method), r.target, Math.round(r.rttMs),
+                    r.active() ? "DATA" : "KOSONG");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Jawaban DNS (" + answers.size() + ") · DATA " + data
+                        + " · KOSONG " + (answers.size() - data))
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        showDnsAnswer(answers.get(which));
+                    }
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
+    private void showDnsAnswer(Result r) {
+        Cfg cfg = Cfg.load(cfgPrefs);
+        String q = qLabel(r.method);
+        int code = Qtypes.code(q);
+        StringBuilder m = new StringBuilder();
+        m.append("Resolver : ").append(r.target).append(" port ").append(r.port).append('\n');
+        m.append("Domain   : ").append(cfg.s("dns_domain")).append('\n');
+        m.append("QTYPE    : ").append(q).append(" (code ").append(code).append(")\n");
+        m.append("Status   : ").append(r.active() ? "DATA — NOERROR, ada record"
+                : r.answered() ? "KOSONG — NOERROR, 0 record" : r.verdict).append('\n');
+        m.append("Latency  : ").append(String.format(Locale.US, "%.1f", r.rttMs)).append(" ms\n");
+        m.append("RCODE    : ").append(r.dnsRcode >= 0 ? rcodeName(r.dnsRcode) : "-")
+                .append(" (").append(r.dnsRcode).append(")\n");
+        m.append("Jawaban  : ").append(r.dnsAnswerRrs).append(" RR di answer section · ")
+                .append(r.dnsMatched).append(" cocok qtype ini\n");
+        if (!r.dnsFirst.isEmpty()) m.append("Record   : ").append(r.dnsFirst).append('\n');
+        m.append("Paket    : ").append(r.dnsBytes).append(" byte\n");
+        m.append("Flags    : ").append(r.dnsFlags.isEmpty() ? "-" : r.dnsFlags).append('\n');
+        if (!r.info.isEmpty()) m.append("Detail   : ").append(r.info).append('\n');
+        m.append("Coba ke- : ").append(r.attempts);
+        final String detail = m.toString();
+        new AlertDialog.Builder(this)
+                .setTitle("Detail jawaban " + q)
+                .setMessage(detail)
+                .setPositiveButton("Salin", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        copy(detail, "Detail jawaban disalin");
+                    }
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
     private void refreshDnsResult() {
         if (tvDnsResult == null) return;
         tvDnsResult.setText(lastDnsSummary.isEmpty() ? "Belum ada hasil. Jalankan cek dulu."
@@ -1312,7 +1425,7 @@ public class MainActivity extends Activity {
         int totalProbes = targets.size() * qsel.size();
         pbDns.setMax(totalProbes);
         pbDns.setProgress(0);
-        tvDnsStatus.setText("0/" + totalProbes + "  \u00B7  AKTIF 0");
+        tvDnsStatus.setText("0/" + totalProbes + "  \u00B7  SUPPORT 0  \u00B7  DATA 0  \u00B7  KOSONG 0");
 
         List<String> methods = new ArrayList<>();
         for (String q : qsel) methods.add("slowdns_" + q);
@@ -1323,15 +1436,23 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void onProgress(int done, int total, int active, double el) {
+            public void onAnswer(Result r) {
+                appendDnsLog(r);
+            }
+
+            @Override
+            public void onProgress(int done, int total, int active, int answered, double el) {
                 pbDns.setProgress(done);
                 double spd = el > 0 ? done / el : 0;
                 int eta = done > 0 ? (int) ((el / done) * (total - done)) : 0;
+                int kosong = Math.max(0, answered - active);
                 SpannableStringBuilder sb = new SpannableStringBuilder();
                 addSp(sb, done + "/" + total, ACC, true);
                 addSp(sb, "  \u00B7  ", MUTED, false);
-                addSp(sb, "AKTIF " + active, LIME, true);
-                addSp(sb, "  \u00B7  BELUM AKTIF " + (done - active), ORANGE, false);
+                addSp(sb, "SUPPORT " + answered, ACC, true);
+                addSp(sb, "  DATA " + active, LIME, true);
+                addSp(sb, "  KOSONG " + kosong, ACC, false);
+                addSp(sb, "  \u00B7  BELUM " + (done - answered), ORANGE, false);
                 addSp(sb, "  \u00B7  " + String.format(Locale.US, "%.1f", spd) + "/s", GOLD, false);
                 addSp(sb, "  \u00B7  ETA " + eta + "s", VIOLET, false);
                 tvDnsStatus.setText(sb);
@@ -1345,11 +1466,12 @@ public class MainActivity extends Activity {
     }
 
     private void appendDnsLog(Result r) {
+        boolean data = r.active();
         SpannableStringBuilder line = new SpannableStringBuilder();
-        addSp(line, "AKTIF ", LIME, true);
-        addSp(line, String.format(Locale.US, "%-8s ", qLabel(r.method)), VIOLET, true);
+        addSp(line, data ? "DATA  " : "KOSONG", data ? LIME : ACC, true);
+        addSp(line, "  " + String.format(Locale.US, "%-8s ", qLabel(r.method)), VIOLET, true);
         addSp(line, String.format(Locale.US, "%-16s", r.target), TXT, false);
-        addSp(line, Math.round(r.rttMs) + "ms", GOLD, false);
+        addSp(line, "  " + Math.round(r.rttMs) + "ms", GOLD, false);
         if (!r.info.isEmpty()) addSp(line, "  " + r.info, MUTED, false);
         dnsLogLines.addLast(line);
         while (dnsLogLines.size() > 40) dnsLogLines.removeFirst();
@@ -1369,6 +1491,8 @@ public class MainActivity extends Activity {
         dnsRenderLog.run();
 
         Cfg cfg = Cfg.load(cfgPrefs);
+        lastDnsResults.clear();
+        lastDnsResults.addAll(results);
         String[] out = buildDnsSummary(results, cfg);
         int act = 0, jawab = 0;
         for (Result r : results) {
@@ -1389,19 +1513,20 @@ public class MainActivity extends Activity {
         addSp(st, cancelled ? "Dihentikan" : "Selesai", cancelled ? ORANGE : LIME, true);
         addSp(st, "  \u00B7  " + results.size() + " probe  \u00B7  "
                 + String.format(Locale.US, "%.1f", el) + "s", MUTED, false);
-        addSp(st, "  \u00B7  RECORD " + act, LIME, true);
-        addSp(st, "  \u00B7  JAWAB-KOSONG " + kosong, ACC, false);
+        addSp(st, "  \u00B7  SUPPORT " + jawab, ACC, true);
+        addSp(st, "  \u00B7  DATA " + act, LIME, true);
+        addSp(st, "  \u00B7  KOSONG " + kosong, ACC, false);
         addSp(st, "  \u00B7  GAGAL " + gagal, RED, true);
         tvDnsStatus.setText(st);
         if (!cancelled) {
-            toast(act + " record, " + kosong + " jawab-kosong, " + gagal + " gagal");
+            toast(jawab + " jawaban: " + act + " data, " + kosong + " kosong, " + gagal + " gagal");
         }
     }
 
     /**
-     * {ringkasan, daftar IP aktif, jumlah resolver ber-record}.
-     * Resolver dikelompokkan; di bawah ada matriks tiap qtype supaya terlihat
-     * semua qtype terpilih benar-benar dikirim (record / jawab-kosong / blokir).
+     * {ringkasan, daftar IP ber-data, jumlah resolver ber-record}.
+     * Semua jawaban NOERROR (DATA maupun KOSONG) ditampilkan sejajar, termasuk ms.
+     * Di bawah ada matriks qtype supaya semua qtype terpilih benar-benar terlihat.
      */
     private String[] buildDnsSummary(List<Result> rs, Cfg cfg) {
         TreeMap<String, List<Result>> byTarget = new TreeMap<>();
@@ -1413,13 +1538,40 @@ public class MainActivity extends Activity {
             }
             l.add(r);
         }
+
+        // Baris per-probe: DATA (ada record) dan KOSONG (NOERROR, 0 record) sejajar,
+        // masing-masing membawa latensi ms dari paket DNS yang benar-benar masuk.
+        List<String[]> answered = new ArrayList<>();
+        int dataRows = 0, kosongRows = 0;
+        for (Result r : rs) {
+            if (!r.answered()) continue;
+            boolean data = r.active();
+            if (data) dataRows++;
+            else kosongRows++;
+            String detail = r.info.replace(',', ';').replace('\n', ' ').trim();
+            answered.add(new String[]{
+                    qLabel(r.method), r.target, String.valueOf(Math.round(r.rttMs)),
+                    data ? "DATA" : "KOSONG", String.valueOf(r.dnsAnswerRrs),
+                    String.valueOf(r.dnsMatched), String.valueOf(r.dnsBytes), detail
+            });
+        }
+        Collections.sort(answered, new Comparator<String[]>() {
+            @Override
+            public int compare(String[] a, String[] b) {
+                int c = a[1].compareTo(b[1]);
+                if (c != 0) return c;
+                return a[0].compareTo(b[0]);
+            }
+        });
+
         List<String[]> act = new ArrayList<>();
         List<String[]> kosongList = new ArrayList<>();
         TreeMap<String, Integer> fails = new TreeMap<>();
         StringBuilder ips = new StringBuilder();
         for (Map.Entry<String, List<Result>> e : byTarget.entrySet()) {
             List<String> ok = new ArrayList<>();
-            double best = 0;
+            List<String> emptyQs = new ArrayList<>();
+            double best = 0, bestEmpty = 0;
             boolean anyAnswer = false;
             String failKey = null;
             for (Result r : e.getValue()) {
@@ -1430,6 +1582,9 @@ public class MainActivity extends Activity {
                     anyAnswer = true;
                 } else if (r.answered()) {
                     anyAnswer = true;
+                    String q = qLabel(r.method);
+                    if (!emptyQs.contains(q)) emptyQs.add(q);
+                    if (bestEmpty == 0 || r.rttMs < bestEmpty) bestEmpty = r.rttMs;
                 } else if (failKey == null) {
                     failKey = r.verdict.equals("DEAD") && r.err != null ? r.err : r.verdict;
                 }
@@ -1444,7 +1599,13 @@ public class MainActivity extends Activity {
                 act.add(new String[]{e.getKey(), String.valueOf(Math.round(best)), tj.toString()});
                 ips.append(e.getKey()).append('\n');
             } else if (anyAnswer) {
-                kosongList.add(new String[]{e.getKey(), "-"});
+                Collections.sort(emptyQs);
+                StringBuilder tj = new StringBuilder();
+                for (String q : emptyQs) {
+                    if (tj.length() > 0) tj.append(", ");
+                    tj.append(q);
+                }
+                kosongList.add(new String[]{e.getKey(), String.valueOf(Math.round(bestEmpty)), tj.toString()});
             } else {
                 String k = failKey == null ? "GAGAL" : failKey;
                 Integer n = fails.get(k);
@@ -1457,23 +1618,36 @@ public class MainActivity extends Activity {
                 return Double.compare(Double.parseDouble(a[1]), Double.parseDouble(b[1]));
             }
         });
+        int failResolvers = fails.size();
         StringBuilder sb = new StringBuilder();
         sb.append("# SLOWDNS / QTYPE CHECK - ")
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
         sb.append("# domain=").append(cfg.s("dns_domain")).append("  port=").append(cfg.s("dns_port"))
                 .append("  qtype=").append(selectedQtypes().size()).append('\n');
-        sb.append("RECORD ").append(act.size()).append(" / ").append(byTarget.size()).append(" resolver")
-                .append("  \u00B7  JAWAB-KOSONG ").append(kosongList.size()).append("\n\n");
-        sb.append("\u2500\u2500 RECORD (").append(act.size()).append(") \u2500\u2500\n");
+        sb.append("JAWAB NOERROR ").append(answered.size())
+                .append("  \u00B7  DATA ").append(dataRows)
+                .append("  \u00B7  KOSONG ").append(kosongRows).append("\n\n");
+
+        sb.append("\u2500\u2500 JAWAB (").append(answered.size())
+                .append(") \u2014 DATA / KOSONG sejajar, semua tercatat ms \u2500\u2500\n");
+        sb.append("# qtype,resolver,ms,status,answer_rr,matched,bytes,detail\n");
+        for (String[] a : answered) {
+            sb.append(a[0]).append(',').append(a[1]).append(',').append(a[2]).append("ms,")
+                    .append(a[3]).append(',').append(a[4]).append(',').append(a[5]).append(',')
+                    .append(a[6]).append(',').append(a[7]).append('\n');
+        }
+
+        sb.append("\n\u2500\u2500 RESOLVER BER-DATA (").append(act.size()).append(") \u2500\u2500\n");
         for (String[] a : act) {
             sb.append(a[0]).append("  ").append(a[1]).append("ms  [").append(a[2]).append("]\n");
         }
-        sb.append("\n\u2500\u2500 JAWAB-KOSONG (").append(kosongList.size()).append(") \u2013 resolver menjawab, 0 record tipe ini \u2500\u2500\n");
+        sb.append("\n\u2500\u2500 RESOLVER HANYA KOSONG (").append(kosongList.size())
+                .append(") \u2013 menjawab NOERROR tapi tanpa record \u2500\u2500\n");
         for (String[] a : kosongList) {
-            sb.append(a[0]).append("  (tidak ada record, jalur DNS tetap jalan)\n");
+            sb.append(a[0]).append("  ").append(a[1]).append("ms  [").append(a[2]).append("]\n");
         }
-        sb.append("\n\u2500\u2500 GAGAL (").append(byTarget.size() - act.size() - kosongList.size())
-                .append(") \u2013 tidak menjawab / diblokir \u2500\u2500\n");
+        sb.append("\n\u2500\u2500 GAGAL (").append(failResolvers)
+                .append(" resolver) \u2013 timeout / FORMERR / NOTIMP / REFUSED \u2500\u2500\n");
         for (Map.Entry<String, Integer> en : fails.entrySet()) {
             sb.append(en.getKey()).append(": ").append(en.getValue()).append('\n');
         }
@@ -1513,11 +1687,14 @@ public class MainActivity extends Activity {
             String t = line.trim();
             if (t.startsWith("#")) {
                 addSp(sb, line + "\n", MUTED, false);
-            } else if (t.startsWith("\u2500\u2500 RECORD")) {
+            } else if (t.startsWith("\u2500\u2500 RESOLVER BER-DATA")) {
                 mode = 1;
                 addSp(sb, line + "\n", LIME, true);
-            } else if (t.startsWith("\u2500\u2500 JAWAB-KOSONG")) {
+            } else if (t.startsWith("\u2500\u2500 RESOLVER HANYA KOSONG")) {
                 mode = 3;
+                addSp(sb, line + "\n", ACC, true);
+            } else if (t.startsWith("\u2500\u2500 JAWAB (")) {
+                mode = 5;
                 addSp(sb, line + "\n", ACC, true);
             } else if (t.startsWith("\u2500\u2500 GAGAL")) {
                 mode = 2;
@@ -1525,7 +1702,7 @@ public class MainActivity extends Activity {
             } else if (t.startsWith("\u2500\u2500 QTYPE MATRIX")) {
                 mode = 4;
                 addSp(sb, line + "\n", GOLD, true);
-            } else if (t.startsWith("RECORD ")) {
+            } else if (t.startsWith("JAWAB NOERROR")) {
                 addSp(sb, line + "\n", ACC, true);
             } else if (mode == 1 && !t.isEmpty()) {
                 int sp = t.indexOf("  ");
@@ -1535,8 +1712,27 @@ public class MainActivity extends Activity {
                 } else {
                     addSp(sb, t + "\n", LIME, true);
                 }
+            } else if (mode == 5 && !t.isEmpty() && !t.startsWith("#")) {
+                String[] p = t.split(",", 8);
+                if (p.length >= 4) {
+                    boolean data = "DATA".equals(p[3]);
+                    addSp(sb, String.format(Locale.US, "%-8s ", p[0]), data ? LIME : ACC, true);
+                    addSp(sb, String.format(Locale.US, "%-15s ", p[1]), TXT, false);
+                    addSp(sb, String.format(Locale.US, "%-6s ", p[2]), GOLD, false);
+                    addSp(sb, p[3] + " ", data ? LIME : ACC, true);
+                    if (p.length > 7 && !p[7].isEmpty()) addSp(sb, " " + p[7], MUTED, false);
+                    sb.append('\n');
+                } else {
+                    addSp(sb, line + "\n", ACC, false);
+                }
             } else if (mode == 3 && !t.isEmpty()) {
-                addSp(sb, line + "\n", ACC, false);
+                int sp = t.indexOf("  ");
+                if (sp > 0) {
+                    addSp(sb, t.substring(0, sp), ACC, true);
+                    addSp(sb, t.substring(sp) + "\n", GOLD, false);
+                } else {
+                    addSp(sb, line + "\n", ACC, false);
+                }
             } else if (mode == 2 && !t.isEmpty()) {
                 addSp(sb, line + "\n", RED, false);
             } else if (mode == 4 && !t.isEmpty()) {
@@ -1597,6 +1793,7 @@ public class MainActivity extends Activity {
     private void clearDnsResults() {
         lastDnsSummary = "";
         lastDnsActive = "";
+        lastDnsResults.clear();
         statePrefs.edit().remove("dns_last_summary").remove("dns_last_active").apply();
         refreshDnsResult();
         toast("Hasil dihapus");

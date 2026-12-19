@@ -15,7 +15,10 @@ final class ScanRunner {
     interface Listener {
         void onActive(Result r);
 
-        void onProgress(int done, int total, int active, double elapsedSec);
+        /** Resolver menjawab NOERROR tetapi tidak punya record tipe ini (jawab kosong). */
+        void onAnswer(Result r);
+
+        void onProgress(int done, int total, int active, int answered, double elapsedSec);
 
         void onFinish(List<Result> results, boolean cancelled, double elapsedSec);
     }
@@ -53,6 +56,7 @@ final class ScanRunner {
         final AtomicInteger next = new AtomicInteger();
         final AtomicInteger done = new AtomicInteger();
         final AtomicInteger act = new AtomicInteger();
+        final AtomicInteger answered = new AtomicInteger();
         final long t0 = SystemClock.elapsedRealtime();
         startedAt = t0;
         final long[] lastPost = {0};
@@ -79,6 +83,17 @@ final class ScanRunner {
                                 }
                             });
                         }
+                        if (r.answered()) {
+                            answered.incrementAndGet();
+                            if (!r.active()) {
+                                ui.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (gen.get() == myGen) l.onAnswer(r);
+                                    }
+                                });
+                            }
+                        }
                         long now = SystemClock.elapsedRealtime();
                         boolean post;
                         synchronized (lastPost) {
@@ -87,11 +102,12 @@ final class ScanRunner {
                         }
                         if (post) {
                             final int a = act.get();
+                            final int ans = answered.get();
                             final double el = (now - t0) / 1000.0;
                             ui.post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (gen.get() == myGen) l.onProgress(d, n, a, el);
+                                    if (gen.get() == myGen) l.onProgress(d, n, a, ans, el);
                                 }
                             });
                         }

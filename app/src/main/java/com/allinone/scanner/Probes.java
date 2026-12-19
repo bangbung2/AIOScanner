@@ -334,8 +334,21 @@ final class Probes {
 
     // ------------------------------------------------------------------ SlowDNS (DNSTT) checker
     private static final class DnsInfo {
-        int rcode = -1, an, matched;
+        int rcode = -1, qd, an, ns, ar, matched;
+        int flags, bytes;
         String first = "";
+    }
+
+    private static String dnsFlags(int f) {
+        StringBuilder b = new StringBuilder();
+        if ((f & 0x8000) != 0) b.append("QR ");
+        if ((f & 0x0400) != 0) b.append("AA ");
+        if ((f & 0x0200) != 0) b.append("TC ");
+        if ((f & 0x0100) != 0) b.append("RD ");
+        if ((f & 0x0080) != 0) b.append("RA ");
+        if ((f & 0x0020) != 0) b.append("AD ");
+        if ((f & 0x0010) != 0) b.append("CD ");
+        return b.toString().trim();
     }
 
     private static int u16(byte[] b, int p) {
@@ -437,12 +450,16 @@ final class Probes {
         int flags = u16(b, 2);
         if ((flags & 0x8000) == 0) return null;
         DnsInfo d = new DnsInfo();
+        d.flags = flags;
+        d.bytes = len;
         d.rcode = flags & 0xF;
-        int qd = u16(b, 4);
+        d.qd = u16(b, 4);
         d.an = u16(b, 6);
+        d.ns = u16(b, 8);
+        d.ar = u16(b, 10);
         try {
             int p = 12;
-            for (int i = 0; i < qd; i++) p = skipName(b, p) + 4;
+            for (int i = 0; i < d.qd; i++) p = skipName(b, p) + 4;
             for (int i = 0; i < d.an; i++) {
                 p = skipName(b, p);
                 int type = u16(b, p);
@@ -497,16 +514,24 @@ final class Probes {
                     info = parseDns(buf, in.getLength(), id, qtype);
                 }
                 res.rttMs = ms(t0);
+                res.dnsRcode = info.rcode;
+                res.dnsAnswerRrs = info.an;
+                res.dnsMatched = info.matched;
+                res.dnsBytes = info.bytes;
+                res.dnsFlags = dnsFlags(info.flags);
+                res.dnsFirst = info.first;
                 if (info.rcode == 0 && info.matched > 0) {
                     res.verdict = "ACTIVE";
                     res.info = qlabel + " " + info.matched + " record"
-                            + (info.first.isEmpty() ? "" : ": " + info.first);
-                    if (res.info.length() > 80) res.info = res.info.substring(0, 80);
+                            + (info.first.isEmpty() ? "" : ": " + info.first)
+                            + " · " + info.an + " RR · " + info.bytes + "B";
+                    if (res.info.length() > 90) res.info = res.info.substring(0, 90);
                 } else if (info.rcode == 0) {
                     // Resolver menjawab (jalur DNS lewat), tapi tidak ada record tipe ini.
-                    // Ini BUKAN gagal: qtype tetap terhitung dicek.
+                    // Ini BUKAN gagal: qtype tetap terhitung dicek dan tetap dicatat latensinya.
                     res.verdict = "EMPTY";
-                    res.info = qlabel + " jawab, 0 record";
+                    res.info = qlabel + " NOERROR 0 record · " + info.an
+                            + " RR di jawaban · paket " + info.bytes + "B";
                 } else if (info.rcode == 1) {
                     res.verdict = "FORMERR";
                 } else if (info.rcode == 4) {
