@@ -7,3 +7,8 @@ local.properties
 
 *.apk
 *.zip
+
+# Rahasia lokal (jangan commit)
+.env
+.env.local
+!.env.example
