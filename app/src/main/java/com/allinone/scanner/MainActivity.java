@@ -1331,7 +1331,7 @@ public class MainActivity extends Activity {
                 addSp(sb, done + "/" + total, ACC, true);
                 addSp(sb, "  \u00B7  ", MUTED, false);
                 addSp(sb, "AKTIF " + active, LIME, true);
-                addSp(sb, "  \u00B7  GAGAL " + (done - active), RED, false);
+                addSp(sb, "  \u00B7  BELUM AKTIF " + (done - active), ORANGE, false);
                 addSp(sb, "  \u00B7  " + String.format(Locale.US, "%.1f", spd) + "/s", GOLD, false);
                 addSp(sb, "  \u00B7  ETA " + eta + "s", VIOLET, false);
                 tvDnsStatus.setText(sb);
@@ -1370,7 +1370,13 @@ public class MainActivity extends Activity {
 
         Cfg cfg = Cfg.load(cfgPrefs);
         String[] out = buildDnsSummary(results, cfg);
-        int act = Integer.parseInt(out[2]);
+        int act = 0, jawab = 0;
+        for (Result r : results) {
+            if (r.active()) act++;
+            if (r.answered()) jawab++;
+        }
+        int kosong = jawab - act;
+        int gagal = results.size() - jawab;
         if (!cancelled || act > 0) {
             lastDnsSummary = out[0];
             lastDnsActive = out[1];
@@ -1383,13 +1389,20 @@ public class MainActivity extends Activity {
         addSp(st, cancelled ? "Dihentikan" : "Selesai", cancelled ? ORANGE : LIME, true);
         addSp(st, "  \u00B7  " + results.size() + " probe  \u00B7  "
                 + String.format(Locale.US, "%.1f", el) + "s", MUTED, false);
-        addSp(st, "  \u00B7  AKTIF " + act, LIME, true);
-        addSp(st, "  \u00B7  GAGAL " + (results.size() - act), RED, true);
+        addSp(st, "  \u00B7  RECORD " + act, LIME, true);
+        addSp(st, "  \u00B7  JAWAB-KOSONG " + kosong, ACC, false);
+        addSp(st, "  \u00B7  GAGAL " + gagal, RED, true);
         tvDnsStatus.setText(st);
-        if (!cancelled) toast(act + " resolver menjawab qtype terpilih");
+        if (!cancelled) {
+            toast(act + " record, " + kosong + " jawab-kosong, " + gagal + " gagal");
+        }
     }
 
-    /** {ringkasan, daftar IP aktif, jumlah resolver aktif}. Dikelompokkan per resolver. */
+    /**
+     * {ringkasan, daftar IP aktif, jumlah resolver ber-record}.
+     * Resolver dikelompokkan; di bawah ada matriks tiap qtype supaya terlihat
+     * semua qtype terpilih benar-benar dikirim (record / jawab-kosong / blokir).
+     */
     private String[] buildDnsSummary(List<Result> rs, Cfg cfg) {
         TreeMap<String, List<Result>> byTarget = new TreeMap<>();
         for (Result r : rs) {
@@ -1401,17 +1414,22 @@ public class MainActivity extends Activity {
             l.add(r);
         }
         List<String[]> act = new ArrayList<>();
+        List<String[]> kosongList = new ArrayList<>();
         TreeMap<String, Integer> fails = new TreeMap<>();
         StringBuilder ips = new StringBuilder();
         for (Map.Entry<String, List<Result>> e : byTarget.entrySet()) {
             List<String> ok = new ArrayList<>();
             double best = 0;
+            boolean anyAnswer = false;
             String failKey = null;
             for (Result r : e.getValue()) {
                 if (r.active()) {
                     String q = qLabel(r.method);
                     if (!ok.contains(q)) ok.add(q);
                     if (best == 0 || r.rttMs < best) best = r.rttMs;
+                    anyAnswer = true;
+                } else if (r.answered()) {
+                    anyAnswer = true;
                 } else if (failKey == null) {
                     failKey = r.verdict.equals("DEAD") && r.err != null ? r.err : r.verdict;
                 }
@@ -1425,6 +1443,8 @@ public class MainActivity extends Activity {
                 }
                 act.add(new String[]{e.getKey(), String.valueOf(Math.round(best)), tj.toString()});
                 ips.append(e.getKey()).append('\n');
+            } else if (anyAnswer) {
+                kosongList.add(new String[]{e.getKey(), "-"});
             } else {
                 String k = failKey == null ? "GAGAL" : failKey;
                 Integer n = fails.get(k);
@@ -1442,14 +1462,33 @@ public class MainActivity extends Activity {
                 .append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
         sb.append("# domain=").append(cfg.s("dns_domain")).append("  port=").append(cfg.s("dns_port"))
                 .append("  qtype=").append(selectedQtypes().size()).append('\n');
-        sb.append("AKTIF ").append(act.size()).append(" / ").append(byTarget.size()).append(" resolver\n\n");
-        sb.append("\u2500\u2500 AKTIF (").append(act.size()).append(") \u2500\u2500\n");
+        sb.append("RECORD ").append(act.size()).append(" / ").append(byTarget.size()).append(" resolver")
+                .append("  \u00B7  JAWAB-KOSONG ").append(kosongList.size()).append('\n\n');
+        sb.append("\u2500\u2500 RECORD (").append(act.size()).append(") \u2500\u2500\n");
         for (String[] a : act) {
             sb.append(a[0]).append("  ").append(a[1]).append("ms  [").append(a[2]).append("]\n");
         }
-        sb.append("\n\u2500\u2500 GAGAL (").append(byTarget.size() - act.size()).append(") \u2500\u2500\n");
+        sb.append("\n\u2500\u2500 JAWAB-KOSONG (").append(kosongList.size()).append(") \u2013 resolver menjawab, 0 record tipe ini \u2500\u2500\n");
+        for (String[] a : kosongList) {
+            sb.append(a[0]).append("  (tidak ada record, jalur DNS tetap jalan)\n");
+        }
+        sb.append("\n\u2500\u2500 GAGAL (").append(byTarget.size() - act.size() - kosongList.size())
+                .append(") \u2013 tidak menjawab / diblokir \u2500\u2500\n");
         for (Map.Entry<String, Integer> en : fails.entrySet()) {
             sb.append(en.getKey()).append(": ").append(en.getValue()).append('\n');
+        }
+
+        sb.append("\n\u2500\u2500 QTYPE MATRIX (semua qtype terpilih) \u2500\u2500\n");
+        sb.append("# qtype,record,jawab-kosong,blokir\n");
+        for (String q : selectedQtypes()) {
+            int rec = 0, empty = 0, blk = 0;
+            for (Result r : rs) {
+                if (!qLabel(r.method).equals(q)) continue;
+                if (r.active()) rec++;
+                else if (r.answered()) empty++;
+                else blk++;
+            }
+            sb.append(q).append(',').append(rec).append(',').append(empty).append(',').append(blk).append('\n');
         }
         return new String[]{sb.toString(), ips.toString(), String.valueOf(act.size())};
     }
@@ -1461,13 +1500,19 @@ public class MainActivity extends Activity {
             String t = line.trim();
             if (t.startsWith("#")) {
                 addSp(sb, line + "\n", MUTED, false);
-            } else if (t.startsWith("\u2500\u2500 AKTIF")) {
+            } else if (t.startsWith("\u2500\u2500 RECORD")) {
                 mode = 1;
                 addSp(sb, line + "\n", LIME, true);
+            } else if (t.startsWith("\u2500\u2500 JAWAB-KOSONG")) {
+                mode = 3;
+                addSp(sb, line + "\n", ACC, true);
             } else if (t.startsWith("\u2500\u2500 GAGAL")) {
                 mode = 2;
                 addSp(sb, line + "\n", RED, true);
-            } else if (t.startsWith("AKTIF ")) {
+            } else if (t.startsWith("\u2500\u2500 QTYPE MATRIX")) {
+                mode = 4;
+                addSp(sb, line + "\n", GOLD, true);
+            } else if (t.startsWith("RECORD ")) {
                 addSp(sb, line + "\n", ACC, true);
             } else if (mode == 1 && !t.isEmpty()) {
                 int sp = t.indexOf("  ");
@@ -1477,8 +1522,12 @@ public class MainActivity extends Activity {
                 } else {
                     addSp(sb, t + "\n", LIME, true);
                 }
+            } else if (mode == 3 && !t.isEmpty()) {
+                addSp(sb, line + "\n", ACC, false);
             } else if (mode == 2 && !t.isEmpty()) {
                 addSp(sb, line + "\n", RED, false);
+            } else if (mode == 4 && !t.isEmpty()) {
+                addSp(sb, line + "\n", MUTED, false);
             } else {
                 addSp(sb, line + "\n", TXT, false);
             }

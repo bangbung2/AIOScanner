@@ -25,4 +25,9 @@ final class Result {
     boolean active() {
         return verdict.startsWith("ACTIVE");
     }
+
+    /** Resolver menjawab apa pun (record ADA atau jawab kosong rcode 0). */
+    boolean answered() {
+        return active() || "EMPTY".equals(verdict);
+    }
 }

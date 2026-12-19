@@ -4,8 +4,15 @@ Versi Android dari `all_in_one_scanner.py` v2.9 — 5 metode: **CF-SSH · SNI-SS
 
 - Tanpa library eksternal (Java murni), APK kecil.
 - Tab **DNS**: SlowDNS (DNSTT) checker — query ke port 53 resolver, 1 atau bulk, tombol *Deteksi DNS Provider* (DNS yang terbaca otomatis masuk ke text area cek).
-  - Pemilih **QTYPE RECORD**: tombol *📋 QTYPE* membuka daftar jenis record DNS (A, AAAA, MX, NS, TXT, CNAME, SOA, SRV, CAA, ANY, … ±90 tipe). Tombol **✓ Centang Semua (sekali klik)** mencentang semua qtype sekaligus; *✕ Kosongkan* untuk reset. Probe = resolver × qtype tercentang; default tetap **TXT** agar cek SlowDNS lama tidak berubah. Hasil dikelompokkan per resolver dengan daftar qtype yang menjawab.
+  - Pemilih **QTYPE RECORD**: tombol *📋 QTYPE* membuka seluruh nama QTYPE terdaftar IANA (102 tipe; `OPT 41` sengaja dilewati karena pseudo-record EDNS, bukan QTYPE question section). Tombol **✓ Centang Semua (sekali klik)** mencentang semua qtype sekaligus; *✕ Kosongkan* untuk reset. Probe = resolver × qtype tercentang; default tetap **TXT** agar cek SlowDNS lama tidak berubah.
+  - Hasil 3 kelas: **RECORD** (ada record tipe itu), **JAWAB-KOSONG** (resolver menjawab tapi 0 record untuk tipe ini — jalur DNS tetap jalan, bukan gagal), **GAGAL** (tidak menjawab / REFUSED / diblokir). File hasil memuat **matriks QTYPE** (`qtype,record,jawab-kosong,blokir`) supaya semua qtype terpilih terlihat benar-benar dikirim.
+  - Verifikasi katalog: `python3 tools/check_qtypes.py` (bandingkan `Qtypes.java` dengan registry IANA & daftar uji).
 - Tab **SCAN** (target, metode, progres), **HASIL** (grup domain per metode, salin/simpan TXT/CSV/bagikan), **SETTING** (bridge, CF host, SNI, port, timeout, retry, threads, banner, user-agent). Setting & daftar target tersimpan sampai diganti.
+
+## Keamanan
+
+- **Jangan pernah menaruh Personal Access Token GitHub di kode, commit, atau pesan.** Push lewat credential manager / SSH key yang tersimpan di mesin kamu, bukan di repo.
+- Password keystore di `app/build.gradle` sebaiknya dipindah ke *GitHub Secrets*; kalau keystore lama pernah publik, buat ulang dan rotasi passwordnya.
 
 ## Build & release otomatis
 1. Push semua isi folder ini ke repo GitHub (branch `main`).

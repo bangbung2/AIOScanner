@@ -465,6 +465,11 @@ final class Probes {
                 ? method.substring("slowdns_".length()) : "TXT";
         int qtype = Qtypes.code(qlabel);
         Result res = new Result(resolver, method, c.i("dns_port"));
+        if (qtype < 0) {
+            res.verdict = "UNKNOWN_QTYPE";
+            res.info = qlabel + " tidak ada di katalog";
+            return res;
+        }
         int to = (int) Math.max(500, c.d("dns_timeout") * 1000);
         int retry = Math.max(1, c.i("retry"));
         long delay = c.delayMs();
@@ -498,7 +503,10 @@ final class Probes {
                             + (info.first.isEmpty() ? "" : ": " + info.first);
                     if (res.info.length() > 80) res.info = res.info.substring(0, 80);
                 } else if (info.rcode == 0) {
-                    res.verdict = "NO_ANSWER";
+                    // Resolver menjawab (jalur DNS lewat), tapi tidak ada record tipe ini.
+                    // Ini BUKAN gagal: qtype tetap terhitung dicek.
+                    res.verdict = "EMPTY";
+                    res.info = qlabel + " jawab, 0 record";
                 } else if (info.rcode == 5) {
                     res.verdict = "REFUSED";
                 } else if (info.rcode == 2) {
@@ -508,7 +516,8 @@ final class Probes {
                 } else {
                     res.verdict = "RCODE_" + info.rcode;
                 }
-                if (res.verdict.equals("ACTIVE")) break;
+                // Hasil deterministik: jangan ulang. Hanya error transport (timeout/RST) yang retry.
+                if (!res.verdict.equals("DEAD") && !res.verdict.equals("RETRY")) break;
             } catch (Exception e) {
                 String v = fail(res, e, t0, false);
                 if (attempt < retry) {
